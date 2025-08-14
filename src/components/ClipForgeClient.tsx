@@ -13,14 +13,20 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { formatTime, getYouTubeVideoId } from '@/lib/utils';
 import { ClipForgeLogo } from '@/components/icons';
-import { Upload, Scissors, Clapperboard, Languages, MessageSquare, Download, Loader2, Play } from 'lucide-react';
+import { Upload, Scissors, Clapperboard, Languages, MessageSquare, Download, Loader2, Play, Film } from 'lucide-react';
+import { generateCaptions } from '@/ai/flows/generate-captions';
+import { convertAudio } from '@/ai/flows/convert-audio';
+import { clipVideo } from '@/ai/flows/clip-video';
 
 export default function ClipForgeClient() {
   const { toast } = useToast();
 
   const [url, setUrl] = useState('');
   const [videoId, setVideoId] = useState<string | null>(null);
-  const [duration, setDuration] = useState(300); // Mock duration: 5 minutes
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
+  const [videoDuration, setVideoDuration] = useState(0);
+
   const [startTime, setStartTime] = useState(0);
   const [endTime, setEndTime] = useState(30);
 
@@ -36,13 +42,38 @@ export default function ClipForgeClient() {
   const [processingMessage, setProcessingMessage] = useState('');
   const [previewKey, setPreviewKey] = useState(0);
 
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setVideoFile(file);
+      const url = URL.createObjectURL(file);
+      setVideoSrc(url);
+      setVideoId(null);
+      setUrl('');
+      toast({
+        title: 'Video Loaded',
+        description: 'Your video has been loaded from the file.',
+      });
+    }
+  };
+  
+  const handleVideoMetadata = (e: React.SyntheticEvent<HTMLVideoElement, Event>) => {
+      const duration = e.currentTarget.duration;
+      if(isFinite(duration)) {
+          setVideoDuration(duration);
+          setEndTime(Math.min(30, duration));
+      }
+  };
+
   const handleLoadVideo = () => {
     const id = getYouTubeVideoId(url);
     if (id) {
       setVideoId(id);
+      setVideoFile(null);
+      setVideoSrc(null);
       setStartTime(0);
       setEndTime(30);
-      setDuration(300); // Reset with mock duration
+      setVideoDuration(300); // Mock duration for youtube
       toast({
         title: 'Video Loaded',
         description: 'You can now select a clip segment.',
@@ -57,7 +88,7 @@ export default function ClipForgeClient() {
   };
   
   const handlePreview = () => {
-    if(!videoId) {
+    if(!videoId && !videoFile) {
       toast({
         variant: 'destructive',
         title: 'No Video Loaded',
@@ -65,7 +96,18 @@ export default function ClipForgeClient() {
       });
       return;
     }
-    setPreviewKey(prev => prev + 1);
+    if (videoFile && videoSrc) {
+        const videoElement = document.getElementById('video-preview') as HTMLVideoElement;
+        if (videoElement) {
+            videoElement.currentTime = startTime;
+            videoElement.play();
+            setTimeout(() => {
+                videoElement.pause();
+            }, (endTime - startTime) * 1000);
+        }
+    } else {
+        setPreviewKey(prev => prev + 1);
+    }
   };
 
   const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -74,50 +116,114 @@ export default function ClipForgeClient() {
       setLogo(URL.createObjectURL(file));
     }
   };
-
-  const processWithToast = (message: string, successMessage: string, action: () => void) => {
+  
+  const handleGenerateCaptions = async () => {
+    if (!videoFile) {
+        toast({variant: 'destructive', title: 'Error', description: 'Please upload a video file to generate captions.' });
+        return;
+    }
     setIsProcessing(true);
-    setProcessingMessage(message);
-    setTimeout(() => {
-      action();
+    setProcessingMessage('Generating captions...');
+    try {
+      const reader = new FileReader();
+      reader.readAsDataURL(videoFile);
+      reader.onload = async () => {
+        const videoDataUri = reader.result as string;
+        const result = await generateCaptions({ videoDataUri });
+        setGeneratedCaptions(result.captions);
+        setShowCaptions(true);
+        toast({ title: 'Success', description: 'Captions generated successfully.' });
+      };
+      reader.onerror = (error) => {
+        console.error('Error reading file:', error);
+        toast({ variant: 'destructive', title: 'Error', description: 'Failed to read video file.' });
+      };
+    } catch (error) {
+      console.error(error);
+      toast({ variant: 'destructive', title: 'Error', description: 'Failed to generate captions.' });
+    } finally {
       setIsProcessing(false);
       setProcessingMessage('');
-      toast({
-        title: 'Success',
-        description: successMessage,
-      });
-    }, 2500);
+    }
   };
-  
-  const handleGenerateCaptions = () => processWithToast(
-    'Generating captions...', 
-    'Captions generated successfully.', 
-    () => setGeneratedCaptions('These are automatically generated captions for your video clip. You can edit them here before exporting. This showcases the AI-powered captioning feature of ClipForge.')
-  );
 
-  const handleConvertVoice = () => processWithToast(
-    'Converting voice...',
-    'Voice converted successfully.',
-    () => {} // No visual output change for this mock
-  );
+  const handleConvertVoice = async () => {
+     if (!videoFile) {
+        toast({variant: 'destructive', title: 'Error', description: 'Please upload a video file to convert voice.' });
+        return;
+    }
+    setIsProcessing(true);
+    setProcessingMessage('Converting voice...');
+    try {
+        const reader = new FileReader();
+        reader.readAsDataURL(videoFile);
+        reader.onload = async () => {
+            const videoDataUri = reader.result as string;
+            // Note: convertAudio expects audioDataUri, here we pass videoDataUri.
+            // The flow would ideally extract audio first. For now, this will call the flow.
+            const { convertedAudioDataUri } = await convertAudio({ audioDataUri: videoDataUri, targetLanguage });
+            // We can play the converted audio here if we have an audio element.
+            const audio = new Audio(convertedAudioDataUri);
+            audio.play();
+            toast({ title: 'Success', description: 'Voice converted and is now playing.' });
+        };
+        reader.onerror = (error) => {
+            console.error('Error reading file:', error);
+            toast({ variant: 'destructive', title: 'Error', description: 'Failed to read video file.' });
+        };
+    } catch (error) {
+        console.error(error);
+        toast({ variant: 'destructive', title: 'Error', description: 'Failed to convert voice.' });
+    } finally {
+        setIsProcessing(false);
+        setProcessingMessage('');
+    }
+  };
 
-  const handleGenerateClip = () => {
-    if(!videoId) {
+  const handleGenerateClip = async () => {
+    if(!videoFile) {
        toast({
         variant: 'destructive',
         title: 'No Video Loaded',
-        description: 'Please load a video first to generate a clip.',
+        description: 'Please upload a video file to generate a clip.',
       });
       return;
     }
-    processWithToast(
-    'Generating your clip...',
-    'Your clip is ready for download!',
-    () => {} // Mock download
-  )};
+    setIsProcessing(true);
+    setProcessingMessage('Generating your clip...');
+    try {
+        const reader = new FileReader();
+        reader.readAsDataURL(videoFile);
+        reader.onload = async () => {
+            const videoDataUri = reader.result as string;
+            const { clippedVideoDataUri } = await clipVideo({ videoDataUri, startTime, endTime });
+            
+            const link = document.createElement('a');
+            link.href = clippedVideoDataUri;
+            const fileExtension = videoFile.name.split('.').pop() || 'mp4';
+            link.download = `clipped-video.${fileExtension}`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            toast({ title: 'Success', description: 'Your clip is ready for download!' });
+        };
+        reader.onerror = (error) => {
+            console.error('Error reading file:', error);
+            toast({ variant: 'destructive', title: 'Error', description: 'Failed to read video file.' });
+        };
+    } catch (error) {
+        console.error(error);
+        toast({ variant: 'destructive', title: 'Error', description: 'Failed to generate clip.' });
+    } finally {
+        setIsProcessing(false);
+        setProcessingMessage('');
+    }
+  };
 
   const embedUrl = useMemo(() => {
     if (!videoId) return '';
+    // The key forces the iframe to re-render.
     return `https://www.youtube.com/embed/${videoId}?start=${startTime}&end=${endTime}&autoplay=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&key=${previewKey}`;
   }, [videoId, startTime, endTime, previewKey]);
 
@@ -146,7 +252,9 @@ export default function ClipForgeClient() {
           <Card className="overflow-hidden">
             <CardContent className="p-0">
               <div className="aspect-video w-full bg-card-foreground/5 relative">
-                {videoId ? (
+                {videoSrc ? (
+                    <video id="video-preview" src={videoSrc} controls className="w-full h-full" onLoadedMetadata={handleVideoMetadata}></video>
+                ) : videoId ? (
                   <iframe
                     key={previewKey}
                     src={embedUrl}
@@ -160,7 +268,7 @@ export default function ClipForgeClient() {
                   <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground p-4 text-center">
                     <Clapperboard className="h-16 w-16 mb-4" />
                     <p className="text-lg font-medium">Your video preview will appear here.</p>
-                    <p className="text-sm">Enter a YouTube URL to get started.</p>
+                    <p className="text-sm">Enter a YouTube URL or upload a file to get started.</p>
                   </div>
                 )}
                 {logo && <img src={logo} alt="Uploaded Logo" className="absolute top-4 right-4 h-16 w-auto object-contain rounded-md shadow-lg" />}
@@ -204,6 +312,21 @@ export default function ClipForgeClient() {
                 />
                 <Button onClick={handleLoadVideo} disabled={isProcessing}>Load</Button>
               </div>
+              <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-card px-2 text-muted-foreground">
+                    Or
+                    </span>
+                </div>
+              </div>
+               <div className="flex flex-col space-y-2">
+                 <Label htmlFor="video-upload">Upload Video File</Label>
+                 <Input id="video-upload" type="file" accept="video/*" onChange={handleFileChange} className="file:text-primary-foreground" disabled={isProcessing} />
+               </div>
+
 
               <Accordion type="single" collapsible defaultValue="trimming" className="w-full">
                 <AccordionItem value="trimming">
@@ -214,14 +337,14 @@ export default function ClipForgeClient() {
                         <Label htmlFor="start-time">Start Time</Label>
                         <span className="text-sm font-mono">{formatTime(startTime)}</span>
                       </div>
-                      <Slider id="start-time" disabled={!videoId || isProcessing} value={[startTime]} onValueChange={([v]) => setStartTime(v)} max={duration} step={1} />
+                      <Slider id="start-time" disabled={!videoId && !videoFile || isProcessing} value={[startTime]} onValueChange={([v]) => setStartTime(v)} max={videoDuration} step={1} />
                     </div>
                     <div>
                       <div className="flex justify-between items-center mb-2">
                         <Label htmlFor="end-time">End Time</Label>
                         <span className="text-sm font-mono">{formatTime(endTime)}</span>
                       </div>
-                      <Slider id="end-time" disabled={!videoId || isProcessing} value={[endTime]} onValueChange={([v]) => setEndTime(v)} max={duration} step={1} />
+                      <Slider id="end-time" disabled={!videoId && !videoFile || isProcessing} value={[endTime]} onValueChange={([v]) => setEndTime(v)} max={videoDuration} step={1} />
                     </div>
                   </AccordionContent>
                 </AccordionItem>
@@ -265,14 +388,14 @@ export default function ClipForgeClient() {
                             <Label>Enable Captions</Label>
                             <p className="text-[0.8rem] text-muted-foreground">Toggle AI-generated captions.</p>
                         </div>
-                        <Switch checked={showCaptions} onCheckedChange={setShowCaptions} disabled={!videoId || isProcessing} />
+                        <Switch checked={showCaptions} onCheckedChange={setShowCaptions} disabled={!videoFile || isProcessing} />
                     </div>
-                    <Button onClick={handleGenerateCaptions} disabled={!videoId || isProcessing} className="w-full">
+                    <Button onClick={handleGenerateCaptions} disabled={!videoFile || isProcessing} className="w-full">
                         <MessageSquare className="mr-2 h-4 w-4" /> Generate Captions
                     </Button>
                     <div className="space-y-2">
                         <Label>Convert Voice Language</Label>
-                        <Select value={targetLanguage} onValueChange={setTargetLanguage} disabled={!videoId || isProcessing}>
+                        <Select value={targetLanguage} onValueChange={setTargetLanguage} disabled={!videoFile || isProcessing}>
                             <SelectTrigger><SelectValue placeholder="Select language" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="es">Spanish</SelectItem>
@@ -281,7 +404,7 @@ export default function ClipForgeClient() {
                                 <SelectItem value="ja">Japanese</SelectItem>
                             </SelectContent>
                         </Select>
-                         <Button onClick={handleConvertVoice} disabled={!videoId || isProcessing} className="w-full">
+                         <Button onClick={handleConvertVoice} disabled={!videoFile || isProcessing} className="w-full">
                             <Languages className="mr-2 h-4 w-4" /> Convert Voice
                         </Button>
                     </div>
@@ -290,10 +413,10 @@ export default function ClipForgeClient() {
               </Accordion>
             </CardContent>
             <CardFooter className="flex flex-col gap-2">
-               <Button onClick={handlePreview} size="lg" variant="secondary" className="w-full" disabled={!videoId || isProcessing}>
+               <Button onClick={handlePreview} size="lg" variant="secondary" className="w-full" disabled={(!videoId && !videoFile) || isProcessing}>
                 <Play className="mr-2 h-4 w-4" /> Preview Clip
               </Button>
-              <Button onClick={handleGenerateClip} size="lg" className="w-full" disabled={isProcessing}>
+              <Button onClick={handleGenerateClip} size="lg" className="w-full" disabled={!videoFile || isProcessing}>
                 {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
                 {isProcessing ? processingMessage : 'Generate & Download Clip'}
               </Button>
