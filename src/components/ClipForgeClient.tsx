@@ -17,6 +17,7 @@ import { Upload, Scissors, Clapperboard, Languages, MessageSquare, Download, Loa
 import { generateCaptions } from '@/ai/flows/generate-captions';
 import { convertAudio } from '@/ai/flows/convert-audio';
 import { clipVideo } from '@/ai/flows/clip-video';
+import { downloadYouTubeVideo } from '@/ai/flows/download-youtube-video';
 
 export default function ClipForgeClient() {
   const { toast } = useToast();
@@ -181,37 +182,51 @@ export default function ClipForgeClient() {
   };
 
   const handleGenerateClip = async () => {
-    if(!videoFile) {
+    if(!videoFile && !videoId) {
        toast({
         variant: 'destructive',
         title: 'No Video Loaded',
-        description: 'Please upload a video file to generate a clip.',
+        description: 'Please load a video to generate a clip.',
       });
       return;
     }
     setIsProcessing(true);
     setProcessingMessage('Generating your clip...');
     try {
+      let clippedVideoDataUri: string;
+      let fileExtension = 'mp4';
+
+      if (videoFile) {
         const reader = new FileReader();
         reader.readAsDataURL(videoFile);
-        reader.onload = async () => {
+        clippedVideoDataUri = await new Promise((resolve, reject) => {
+          reader.onload = async () => {
             const videoDataUri = reader.result as string;
-            const { clippedVideoDataUri } = await clipVideo({ videoDataUri, startTime, endTime });
+            try {
+              const result = await clipVideo({ videoDataUri, startTime, endTime });
+              fileExtension = videoFile.name.split('.').pop() || 'mp4';
+              resolve(result.clippedVideoDataUri);
+            } catch (error) {
+              reject(error);
+            }
+          };
+          reader.onerror = (error) => reject(error);
+        });
+      } else if (videoId) {
+        const result = await downloadYouTubeVideo({ videoId, startTime, endTime });
+        clippedVideoDataUri = result.clippedVideoDataUri;
+      } else {
+        throw new Error('No video source selected');
+      }
             
-            const link = document.createElement('a');
-            link.href = clippedVideoDataUri;
-            const fileExtension = videoFile.name.split('.').pop() || 'mp4';
-            link.download = `clipped-video.${fileExtension}`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+      const link = document.createElement('a');
+      link.href = clippedVideoDataUri;
+      link.download = `clipped-video.${fileExtension}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
 
-            toast({ title: 'Success', description: 'Your clip is ready for download!' });
-        };
-        reader.onerror = (error) => {
-            console.error('Error reading file:', error);
-            toast({ variant: 'destructive', title: 'Error', description: 'Failed to read video file.' });
-        };
+      toast({ title: 'Success', description: 'Your clip is ready for download!' });
     } catch (error) {
         console.error(error);
         toast({ variant: 'destructive', title: 'Error', description: 'Failed to generate clip.' });
@@ -239,6 +254,8 @@ export default function ClipForgeClient() {
     'top-left': 'top-4 left-4',
     'top-right': 'top-4 right-4',
   }[creditsPosition];
+
+  const canGenerate = videoFile || videoId;
 
   return (
     <div className="container mx-auto p-4 sm:p-6 md:p-8 min-h-screen">
@@ -337,14 +354,14 @@ export default function ClipForgeClient() {
                         <Label htmlFor="start-time">Start Time</Label>
                         <span className="text-sm font-mono">{formatTime(startTime)}</span>
                       </div>
-                      <Slider id="start-time" disabled={!videoId && !videoFile || isProcessing} value={[startTime]} onValueChange={([v]) => setStartTime(v)} max={videoDuration} step={1} />
+                      <Slider id="start-time" disabled={!canGenerate || isProcessing} value={[startTime]} onValueChange={([v]) => setStartTime(v)} max={videoDuration} step={1} />
                     </div>
                     <div>
                       <div className="flex justify-between items-center mb-2">
                         <Label htmlFor="end-time">End Time</Label>
                         <span className="text-sm font-mono">{formatTime(endTime)}</span>
                       </div>
-                      <Slider id="end-time" disabled={!videoId && !videoFile || isProcessing} value={[endTime]} onValueChange={([v]) => setEndTime(v)} max={videoDuration} step={1} />
+                      <Slider id="end-time" disabled={!canGenerate || isProcessing} value={[endTime]} onValueChange={([v]) => setEndTime(v)} max={videoDuration} step={1} />
                     </div>
                   </AccordionContent>
                 </AccordionItem>
@@ -413,10 +430,10 @@ export default function ClipForgeClient() {
               </Accordion>
             </CardContent>
             <CardFooter className="flex flex-col gap-2">
-               <Button onClick={handlePreview} size="lg" variant="secondary" className="w-full" disabled={(!videoId && !videoFile) || isProcessing}>
+               <Button onClick={handlePreview} size="lg" variant="secondary" className="w-full" disabled={!canGenerate || isProcessing}>
                 <Play className="mr-2 h-4 w-4" /> Preview Clip
               </Button>
-              <Button onClick={handleGenerateClip} size="lg" className="w-full" disabled={!videoFile || isProcessing}>
+              <Button onClick={handleGenerateClip} size="lg" className="w-full" disabled={!canGenerate || isProcessing}>
                 {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
                 {isProcessing ? processingMessage : 'Generate & Download Clip'}
               </Button>

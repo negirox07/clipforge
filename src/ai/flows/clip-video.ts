@@ -12,8 +12,13 @@ import {ai} from '@/ai/genkit';
 import {z} from 'genkit';
 import {v4 as uuidv4} from 'uuid';
 import ffmpeg from 'fluent-ffmpeg';
+import ffmpegStatic from 'ffmpeg-static';
 import fs from 'fs/promises';
 import path from 'path';
+
+if (ffmpegStatic) {
+  ffmpeg.setFfmpegPath(ffmpegStatic);
+}
 
 const ClipVideoInputSchema = z.object({
   videoDataUri: z
