@@ -16,8 +16,8 @@ import { ClipForgeLogo } from '@/components/icons';
 import { Upload, Scissors, Clapperboard, Languages, MessageSquare, Download, Loader2, Play, Film } from 'lucide-react';
 import { generateCaptions } from '@/ai/flows/generate-captions';
 import { convertAudio } from '@/ai/flows/convert-audio';
-import { clipVideo } from '@/ai/flows/clip-video';
-import { downloadYouTubeVideo } from '@/ai/flows/download-youtube-video';
+import { clipVideoWithFfmpeg, downloadAndClipYouTubeVideo } from '@/app/actions';
+
 
 export default function ClipForgeClient() {
   const { toast } = useToast();
@@ -203,9 +203,9 @@ export default function ClipForgeClient() {
           reader.onload = async () => {
             const videoDataUri = reader.result as string;
             try {
-              const result = await clipVideo({ videoDataUri, startTime, endTime });
+              const result = await clipVideoWithFfmpeg(videoDataUri, startTime, endTime);
               fileExtension = videoFile.name.split('.').pop() || 'mp4';
-              resolve(result.clippedVideoDataUri);
+              resolve(result);
             } catch (error) {
               reject(error);
             }
@@ -213,8 +213,7 @@ export default function ClipForgeClient() {
           reader.onerror = (error) => reject(error);
         });
       } else if (videoId) {
-        const result = await downloadYouTubeVideo({ videoId, startTime, endTime });
-        clippedVideoDataUri = result.clippedVideoDataUri;
+        clippedVideoDataUri = await downloadAndClipYouTubeVideo(videoId, startTime, endTime);
       } else {
         throw new Error('No video source selected');
       }
