@@ -13,7 +13,7 @@ import {z} from 'genkit';
 import {v4 as uuidv4} from 'uuid';
 import fs from 'fs/promises';
 import path from 'path';
-import ytdlp from 'yt-dlp-exec';
+import {exec} from 'child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import ffmpeg from 'fluent-ffmpeg';
 
@@ -57,11 +57,16 @@ const downloadYouTubeVideoFlow = ai.defineFlow(
     const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const filename = `${uuidv4()}.mp4`;
     const outputPath = path.join(tempDir, filename);
-    
-    await ytdlp(videoUrl, {
-      output: outputPath,
-      format: 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-      ffmpegLocation: ffmpegStatic || undefined,
+
+    await new Promise<void>((resolve, reject) => {
+      const command = `yt-dlp -f 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best' -o '${outputPath}' '${videoUrl}'`;
+      exec(command, (error, stdout, stderr) => {
+        if (error) {
+          console.error(`exec error: ${error}`);
+          return reject(error);
+        }
+        resolve();
+      });
     });
 
     const clippedOutputPath = path.join(tempDir, `clipped-${filename}`);
